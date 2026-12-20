@@ -18,7 +18,9 @@ use tower_http::catch_panic::CatchPanicLayer;
 use tower_http::set_header::SetResponseHeaderLayer;
 
 use crate::config::Config;
-use crate::stream::{Drain, Liveness};
+use crate::llm::Gateway;
+use crate::metering::Meter;
+use crate::stream::{Drain, Liveness, Registry};
 use crate::types::ErrorCode;
 use error::ApiError;
 
@@ -28,6 +30,9 @@ pub struct AppState {
     pub config: Arc<Config>,
     pub liveness: Arc<Liveness>,
     pub drain: Arc<Drain>,
+    pub registry: Arc<Registry>,
+    pub gateway: Arc<Gateway>,
+    pub meter: Meter,
 }
 
 pub fn app(state: AppState) -> Router {
@@ -39,6 +44,7 @@ fn routes() -> Router<AppState> {
         .route("/api/livez", get(|| async {}))
         .route("/api/healthz", get(healthz))
         .merge(crate::auth::routes::routes())
+        .merge(crate::canvas::routes())
 }
 
 /// [`routes`] plus `extra` (tests add their own) in the shared stack. Outermost
