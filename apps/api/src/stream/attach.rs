@@ -2,7 +2,9 @@ use std::convert::Infallible;
 use std::sync::Arc;
 use std::time::Duration;
 
+use axum::http::{HeaderValue, header};
 use axum::response::sse::{Event, KeepAlive, Sse};
+use axum::response::{IntoResponse, Response};
 use futures_util::Stream;
 use uuid::Uuid;
 
@@ -41,11 +43,19 @@ pub fn attach(
     Ok(Sse::new(s).keep_alive(KeepAlive::new().interval(Duration::from_secs(15)).text("")))
 }
 
-/// Wraps an event stream with the 15 s keepalive comment.
-pub fn sse<S: Stream<Item = Result<Event, Infallible>> + Send + 'static>(
-    s: S,
-) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
-    Sse::new(s).keep_alive(KeepAlive::new().interval(Duration::from_secs(15)).text(""))
+/// Wraps an event stream with the 15 s keepalive comment, marked so proxies and
+/// compression (`no-transform`, `X-Accel-Buffering`) pass each event through at once.
+pub fn sse<S: Stream<Item = Result<Event, Infallible>> + Send + 'static>(s: S) -> Response {
+    let mut res = Sse::new(s)
+        .keep_alive(KeepAlive::new().interval(Duration::from_secs(15)).text(""))
+        .into_response();
+    let h = res.headers_mut();
+    h.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("no-cache, no-transform"),
+    );
+    h.insert("x-accel-buffering", HeaderValue::from_static("no"));
+    res
 }
 
 /// The events of [`attach`], for callers that send their own events first.
