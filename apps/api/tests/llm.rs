@@ -201,3 +201,16 @@ fn errors_carry_no_provider_text() {
         assert!(e.to_string().starts_with("llm "));
     }
 }
+
+#[tokio::test]
+async fn fallback_model_takes_over_when_primary_fails_before_first_token() {
+    let (g, fake) = Gateway::fake(models());
+    let g = g.with_timeouts(fast()).with_fallback("m-fallback");
+    fake.push(Script::new(vec![Step::Fail { retryable: false }]));
+    fake.push(Script::text(&["from fallback"]));
+    let out = run(&g, Mode::Main).await;
+    assert_eq!(deltas(&out), ["from fallback"]);
+    let calls = fake.calls();
+    assert_eq!(calls[0].model, "m-main");
+    assert_eq!(calls[1].model, "m-fallback");
+}

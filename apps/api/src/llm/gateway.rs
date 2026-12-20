@@ -40,12 +40,16 @@ pub struct Models {
 }
 
 impl Models {
+    /// `MODEL_MAIN` defaults to an OpenRouter model (`open_router::` namespace, key from
+    /// `OPENROUTER_API_KEY`); `MODEL_DOUBT` and `MODEL_SUMMARY` default to `MODEL_MAIN`.
     pub fn from_env() -> Self {
-        let get = |k: &str| std::env::var(k).unwrap_or_else(|_| panic!("{k} must be set"));
+        let main = std::env::var("MODEL_MAIN")
+            .unwrap_or_else(|_| "open_router::google/gemini-2.5-flash".into());
+        let get = |k: &str| std::env::var(k).unwrap_or_else(|_| main.clone());
         Models {
-            main: get("MODEL_MAIN"),
             doubt: get("MODEL_DOUBT"),
             summary: get("MODEL_SUMMARY"),
+            main,
         }
     }
 
@@ -73,23 +77,43 @@ pub struct Gateway {
     backend: Backend,
     models: Models,
     timeouts: Timeouts,
+    /// Tried once when the primary model fails before its first token (e.g. Gemini direct).
+    fallback: Option<String>,
 }
 
 type Opened = BoxStream<'static, Result<Chunk, LlmError>>;
 
 impl Gateway {
     /// `LLM_PROVIDER=fake` selects the scripted provider; otherwise genai, which reads provider
-    /// API keys from the environment itself. Keys are never stored, logged or returned (NFR-9).
+    /// API keys from the environment itself (`OPENROUTER_API_KEY`, `GEMINI_API_KEY`).
+    /// Keys are never stored, logged or returned (NFR-9). `MODEL_FALLBACK` defaults to
+    /// `gemini-2.5-flash` when `GEMINI_API_KEY` is set.
     pub fn from_env() -> Self {
         let models = Models::from_env();
+        let fallback = std::env::var("MODEL_FALLBACK").ok().or_else(|| {
+            std::env::var("GEMINI_API_KEY")
+                .is_ok()
+                .then(|| "gemini-2.5-flash".to_string())
+        });
         match std::env::var("LLM_PROVIDER").as_deref() {
             Ok("fake") => Gateway::fake(models).0,
             _ => Gateway {
                 backend: Backend::Genai(genai::Client::new().expect("genai client")),
                 models,
                 timeouts: Timeouts::default(),
+                fallback: fallback.filter(|f| !f.is_empty()),
             },
         }
+    }
+
+    pub fn with_fallback(mut self, model: impl Into<String>) -> Self {
+        self.fallback = Some(model.into());
+        self
+    }
+
+    /// Model names for a mode, primary first.
+    pub fn model_for(&self, mode: Mode) -> &str {
+        self.models.for_mode(mode)
     }
 
     /// Fake-backed gateway plus the handle for scripting and inspecting calls.
@@ -100,6 +124,7 @@ impl Gateway {
                 backend: Backend::Fake(fake.clone()),
                 models,
                 timeouts: Timeouts::default(),
+                fallback: None,
             },
             fake,
         )
@@ -117,7 +142,38 @@ impl Gateway {
         messages: Vec<Message>,
         max_tokens: u32,
     ) -> BoxStream<'static, Result<Chunk, LlmError>> {
-        let model = self.models.for_mode(mode).to_owned();
+        let primary = self.stream_model(
+            self.models.for_mode(mode).to_owned(),
+            messages.clone(),
+            max_tokens,
+        );
+        let Some(fb) = self.fallback.clone() else {
+            return primary;
+        };
+        let fallback = self.stream_model(fb, messages, max_tokens);
+        Box::pin(async_stream::stream! {
+            let mut primary = primary;
+            let mut started = false;
+            while let Some(c) = primary.next().await {
+                match c {
+                    Err(e) if !started => {
+                        tracing::warn!(error = %e, "primary model failed, trying fallback");
+                        let mut fallback = fallback;
+                        while let Some(c) = fallback.next().await { yield c; }
+                        return;
+                    }
+                    c => { started = true; yield c; }
+                }
+            }
+        })
+    }
+
+    fn stream_model(
+        &self,
+        model: String,
+        messages: Vec<Message>,
+        max_tokens: u32,
+    ) -> BoxStream<'static, Result<Chunk, LlmError>> {
         let t = self.timeouts;
         let backend = match &self.backend {
             Backend::Genai(c) => Backend::Genai(c.clone()),
