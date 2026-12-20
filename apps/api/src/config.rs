@@ -40,11 +40,40 @@ pub fn normalize_origin(raw: &str) -> Option<String> {
     })
 }
 
+/// `Err` unless a drain outlasts every task: `DRAIN_SECS >= TASK_DEADLINE_SECS + 30`.
+pub fn check_drain(task_deadline_secs: u64, drain_secs: u64) -> Result<(), String> {
+    if drain_secs < task_deadline_secs + 30 {
+        return Err(format!(
+            "DRAIN_SECS ({drain_secs}) must be >= TASK_DEADLINE_SECS ({task_deadline_secs}) + 30"
+        ));
+    }
+    Ok(())
+}
+
+/// `(TASK_DEADLINE_SECS, DRAIN_SECS)`, defaults 240 and 270, validated.
+pub fn timing_from_env() -> (u64, u64) {
+    let get = |k: &str, d: u64| {
+        std::env::var(k).map_or(d, |v| {
+            v.parse()
+                .unwrap_or_else(|_| panic!("{k} must be an integer"))
+        })
+    };
+    let (task, drain) = (get("TASK_DEADLINE_SECS", 240), get("DRAIN_SECS", 270));
+    check_drain(task, drain).unwrap_or_else(|e| panic!("{e}"));
+    (task, drain)
+}
+
 /// `(pooled, direct)` Postgres options.
 pub fn database_from_env() -> (PgConnectOptions, PgConnectOptions) {
     let pooled = std::env::var("DATABASE_URL").expect("DATABASE_URL must be set");
     // ponytail: falls back to DATABASE_URL for local dev; production must set DATABASE_URL_DIRECT
-    let direct = std::env::var("DATABASE_URL_DIRECT").unwrap_or_else(|_| pooled.clone());
+    let direct = std::env::var("DATABASE_URL_DIRECT").unwrap_or_else(|_| {
+        assert!(
+            std::env::var("APP_ENV").as_deref() != Ok("production"),
+            "DATABASE_URL_DIRECT must be set in production"
+        );
+        pooled.clone()
+    });
     (
         pooled.parse().expect("invalid DATABASE_URL"),
         direct.parse().expect("invalid DATABASE_URL_DIRECT"),
