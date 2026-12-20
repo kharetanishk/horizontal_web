@@ -4,7 +4,7 @@ import type { DoubtType } from "@nodemind/schemas";
 import { useEffect, useRef, useState } from "react";
 import { findAnchor, quoteSelection } from "../../lib/anchor";
 import { DOUBTS } from "../../lib/doubts";
-import { useCanvas } from "../../lib/store";
+import { useCanvas, type Ask } from "../../lib/store";
 import { Icon, Spinner } from "../ui";
 
 /** Watches text selections inside complete AI answers and opens the ask toolbar. */
@@ -12,6 +12,8 @@ function useSelectionWatcher() {
   useEffect(() => {
     const check = (e: Event) => {
       if ((e.target as HTMLElement)?.closest?.(".seltool")) return;
+      const m = e as MouseEvent;
+      if (m.metaKey || m.ctrlKey || (e.type === "mouseup" && m.shiftKey)) return;
       setTimeout(() => {
         const sel = window.getSelection();
         const { setAsk, ask } = useCanvas.getState();
@@ -50,11 +52,44 @@ export function SelectionToolbar() {
   return <Toolbar key={`${ask.nodeId}:${ask.text}:${ask.top}`} />;
 }
 
+const W = 440;
+const M = 12;
+const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(v, hi));
+const fit = (left: number, top: number, h: number) => ({
+  left: clamp(left, M, window.innerWidth - W - M),
+  top: clamp(top, 60, window.innerHeight - h - M),
+});
+
+/** Default spot: beside the source node (right, else left) so it doesn't cover it; else below/above the selection. */
+function initialPos(ask: Ask, h = 190) {
+  const node = document.querySelector(`[data-node-id="${CSS.escape(ask.nodeId)}"]`)?.getBoundingClientRect();
+  if (node && node.right + 16 + W <= window.innerWidth - M) return fit(node.right + 16, ask.top - 24, h);
+  if (node && node.left - 16 - W >= M) return fit(node.left - 16 - W, ask.top - 24, h);
+  if (ask.bottom + 10 + h <= window.innerHeight - M) return fit(ask.x - W / 2, ask.bottom + 10, h);
+  return fit(ask.x - W / 2, ask.top - 10 - h, h);
+}
+
 function Toolbar() {
   const ask = useCanvas((s) => s.ask)!;
   const sending = useCanvas((s) => s.sending);
   const [q, setQ] = useState("");
   const ref = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState(() => initialPos(ask));
+  const drag = useRef<{ x: number; y: number; left: number; top: number } | null>(null);
+
+  const onDragStart = (e: React.PointerEvent<HTMLDivElement>) => {
+    if ((e.target as HTMLElement).closest("button:not(.drag-handle)")) return;
+    e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    drag.current = { x: e.clientX, y: e.clientY, ...pos };
+  };
+  const onDragMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const d = drag.current;
+    if (!d) return;
+    setPos(fit(d.left + e.clientX - d.x, d.top + e.clientY - d.y, ref.current?.offsetHeight ?? 190));
+  };
+  const onDragEnd = () => (drag.current = null);
+  const nudge = (dx: number, dy: number) => setPos((p) => fit(p.left + dx, p.top + dy, ref.current?.offsetHeight ?? 190));
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && useCanvas.getState().setAsk(null);
@@ -74,20 +109,33 @@ function Toolbar() {
     if (ok) window.getSelection()?.removeAllRanges();
   };
 
-  const below = ask.top < 190;
-  const left = Math.min(Math.max(ask.x, 230), window.innerWidth - 230);
   const snippet = ask.text ? ask.text.trim().replace(/\s+/g, " ") : null;
 
   return (
     <div
       ref={ref}
-      className={`seltool ${below ? "below" : ""}`}
-      style={{ left, top: below ? ask.bottom + 10 : ask.top - 10 }}
+      className="seltool"
+      style={{ left: pos.left, top: pos.top }}
       role="dialog"
       aria-label="Ask about the selection"
       onMouseDown={(e) => (e.target as HTMLElement).tagName !== "INPUT" && e.preventDefault()}
     >
-      <div className="seltool-quote">
+      <div
+        className="seltool-quote"
+        onPointerDown={onDragStart}
+        onPointerMove={onDragMove}
+        onPointerUp={onDragEnd}
+        onPointerCancel={onDragEnd}
+        title="Drag to move"
+      >
+        <button className="icon-btn drag-handle" aria-label="Move (arrow keys)" title="Drag to move, or use arrow keys"
+          onKeyDown={(e) => {
+            const step = e.shiftKey ? 40 : 10;
+            const d = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[e.key];
+            if (d) { e.preventDefault(); nudge(d[0], d[1]); }
+          }}>
+          <Icon name="move" size={13} />
+        </button>
         <Icon name="branch" size={13} />
         <span>{snippet ? `“${snippet.length > 80 ? `${snippet.slice(0, 79)}…` : snippet}”` : "The whole answer"}</span>
         <button className="icon-btn" aria-label="Close" onClick={() => useCanvas.getState().setAsk(null)}><Icon name="x" size={13} /></button>
