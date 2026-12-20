@@ -6,6 +6,8 @@ use nodemind_api::cli;
 use nodemind_api::config::{self, Config};
 use nodemind_api::db;
 use nodemind_api::http::{self, AppState, middleware};
+use nodemind_api::llm::Gateway;
+use nodemind_api::metering::Meter;
 use nodemind_api::stream::{Drain, Liveness, Registry, liveness, sweeper};
 use tokio::signal::unix::{SignalKind, signal};
 use tracing_subscriber::Layer;
@@ -51,12 +53,20 @@ async fn main() {
         .await
         .expect("owner lock failed");
     let drain = Arc::new(Drain::new());
-    sweeper::spawn(pool.clone(), liveness.clone(), Registry::new());
+    let registry = Registry::new();
+    sweeper::spawn(pool.clone(), liveness.clone(), registry.clone());
+    let daily_cap = std::env::var("DAILY_TOKEN_CAP").map_or(2_000_000, |v| {
+        v.parse().expect("DAILY_TOKEN_CAP must be an integer")
+    });
+    let meter = Meter::new(pool.clone(), daily_cap, 1.0).unwrap_or_else(|e| panic!("{e}"));
     let app = http::app(AppState {
         pool,
         config: Arc::new(config),
         liveness,
         drain: drain.clone(),
+        registry,
+        gateway: Arc::new(Gateway::from_env()),
+        meter,
     });
     let listener = tokio::net::TcpListener::bind("0.0.0.0:8080")
         .await
