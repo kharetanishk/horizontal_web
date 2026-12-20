@@ -40,11 +40,12 @@ pub struct Models {
 }
 
 impl Models {
-    /// `MODEL_MAIN` defaults to an OpenRouter model (`open_router::` namespace, key from
-    /// `OPENROUTER_API_KEY`); `MODEL_DOUBT` and `MODEL_SUMMARY` default to `MODEL_MAIN`.
+    /// `MODEL_MAIN` defaults to Gemini's free-tier `gemini-3.5-flash-lite` (key from
+    /// `GEMINI_API_KEY`); OpenRouter models use the `open_router::` prefix and `OPENROUTER_API_KEY`.
+    /// `MODEL_DOUBT` and `MODEL_SUMMARY` default to `MODEL_MAIN`.
     pub fn from_env() -> Self {
         let main = std::env::var("MODEL_MAIN")
-            .unwrap_or_else(|_| "open_router::google/gemini-2.5-flash".into());
+            .unwrap_or_else(|_| "gemini-3.5-flash-lite".into());
         let get = |k: &str| std::env::var(k).unwrap_or_else(|_| main.clone());
         Models {
             doubt: get("MODEL_DOUBT"),
@@ -87,13 +88,13 @@ impl Gateway {
     /// `LLM_PROVIDER=fake` selects the scripted provider; otherwise genai, which reads provider
     /// API keys from the environment itself (`OPENROUTER_API_KEY`, `GEMINI_API_KEY`).
     /// Keys are never stored, logged or returned (NFR-9). `MODEL_FALLBACK` defaults to
-    /// `gemini-2.5-flash` when `GEMINI_API_KEY` is set.
+    /// OpenRouter's free Gemma when `OPENROUTER_API_KEY` is set; set it empty to disable.
     pub fn from_env() -> Self {
         let models = Models::from_env();
         let fallback = std::env::var("MODEL_FALLBACK").ok().or_else(|| {
-            std::env::var("GEMINI_API_KEY")
+            std::env::var("OPENROUTER_API_KEY")
                 .is_ok()
-                .then(|| "gemini-2.5-flash".to_string())
+                .then(|| "open_router::google/gemma-4-31b-it:free".to_string())
         });
         match std::env::var("LLM_PROVIDER").as_deref() {
             Ok("fake") => Gateway::fake(models).0,
