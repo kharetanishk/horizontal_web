@@ -317,7 +317,8 @@
       "type": "string",
       "enum": [
         "reply",
-        "branch"
+        "branch",
+        "link"
       ]
     },
     "Anchor": {

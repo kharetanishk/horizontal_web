@@ -26,6 +26,8 @@ pub enum NodeStatus {
 pub enum EdgeType {
     Reply,
     Branch,
+    // Free link into a linked question (many per target). No `///`: it would make the schema oneOf.
+    Link,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]

@@ -126,9 +126,18 @@ async fn edge_uniqueness(pool: PgPool, _: PgConnectOptions) {
     exec(&pool, &edge_sql(c, a, b, "type", "'reply'"))
         .await
         .unwrap();
-    // a node has at most one parent
+    // a node has at most one reply/branch parent...
     let sql = edge_sql(c, d, b, BRANCH.0, BRANCH.1);
-    assert_eq!(violated(&pool, &sql).await, "edges_target_id_key");
+    assert_eq!(violated(&pool, &sql).await, "edges_one_parent_per_target");
+    // ...but any number of distinct link sources
+    exec(&pool, &edge_sql(c, d, b, "type", "'link'"))
+        .await
+        .unwrap();
+    exec(&pool, &edge_sql(c, e, b, "type", "'link'"))
+        .await
+        .unwrap();
+    let sql = edge_sql(c, d, b, "type", "'link'");
+    assert_eq!(violated(&pool, &sql).await, "edges_one_link_per_pair");
     // at most one reply per source...
     let sql = edge_sql(c, a, d, "type", "'reply'");
     assert_eq!(violated(&pool, &sql).await, "edges_one_reply_per_source");
@@ -238,7 +247,7 @@ async fn migrate_is_idempotent(_: PgPool, opts: PgConnectOptions) {
     db::migrate(&opts).await.unwrap();
     db::migrate(&opts).await.unwrap();
     let pool = db::connect(opts).await.unwrap();
-    assert_eq!(count(&pool, "_sqlx_migrations WHERE success").await, 1);
+    assert_eq!(count(&pool, "_sqlx_migrations WHERE success").await, 2);
     assert_eq!(count(&pool, "users").await, 0);
 }
 

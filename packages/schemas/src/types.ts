@@ -4,7 +4,7 @@ export type NodeType = "user_message" | "ai_message";
 
 export type NodeStatus = "streaming" | "complete" | "error";
 
-export type EdgeType = "reply" | "branch";
+export type EdgeType = "reply" | "branch" | "link";
 
 export type DoubtType = "simpler" | "example" | "why" | "deeper" | "wrong" | "free";
 
