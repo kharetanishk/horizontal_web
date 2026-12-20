@@ -11,9 +11,13 @@
   },
   "dependencies": {
     "@nodemind/schemas": "workspace:*",
+    "@xyflow/react": "^13.1.0",
     "next": "^16.4.2",
     "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "react-dom": "^19.3.1",
+    "react-markdown": "^10.1.0",
+    "remark-gfm": "^4.0.1",
+    "zustand": "^5.1.0"
   },
   "devDependencies": {
     "@types/node": "^26.6.5",
