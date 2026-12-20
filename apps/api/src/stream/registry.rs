@@ -62,6 +62,12 @@ impl Registry {
         }
     }
 
+    /// True while a stream for `node_id` is registered and still streaming.
+    pub fn is_live(&self, node_id: Uuid) -> bool {
+        self.get(node_id)
+            .is_some_and(|s| s.state.borrow().status == NodeStatus::Streaming)
+    }
+
     pub(crate) fn get(&self, node_id: Uuid) -> Option<Arc<Stream>> {
         self.streams.lock().unwrap().get(&node_id).cloned()
     }
