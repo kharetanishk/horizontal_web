@@ -44,8 +44,7 @@ impl Models {
     /// `GEMINI_API_KEY`); OpenRouter models use the `open_router::` prefix and `OPENROUTER_API_KEY`.
     /// `MODEL_DOUBT` and `MODEL_SUMMARY` default to `MODEL_MAIN`.
     pub fn from_env() -> Self {
-        let main = std::env::var("MODEL_MAIN")
-            .unwrap_or_else(|_| "gemini-3.5-flash-lite".into());
+        let main = std::env::var("MODEL_MAIN").unwrap_or_else(|_| "gemini-3.5-flash-lite".into());
         let get = |k: &str| std::env::var(k).unwrap_or_else(|_| main.clone());
         Models {
             doubt: get("MODEL_DOUBT"),

@@ -173,7 +173,11 @@ async fn remove(
 enum EdgeKind {
     Reply,
     Branch,
+    Link,
 }
+
+/// Most nodes one linked question may take as context.
+const MAX_LINKS: usize = 10;
 
 #[derive(Deserialize)]
 struct Send {
@@ -185,6 +189,9 @@ struct Send {
     doubt_type: Option<DoubtType>,
     #[serde(default)]
     content: String,
+    /// For `edge = link`: the nodes linked into the new question, in order.
+    #[serde(default)]
+    links: Vec<Uuid>,
 }
 
 fn is_v7(id: Uuid) -> bool {
@@ -238,6 +245,18 @@ async fn send(
     if branch && body.parent_id.is_none() {
         return Err(code(ErrorCode::BadRequest));
     }
+    let link = body.edge == EdgeKind::Link;
+    let mut uniq = body.links.clone();
+    uniq.sort();
+    uniq.dedup();
+    if link != !body.links.is_empty()
+        || (link
+            && (body.parent_id.is_some()
+                || uniq.len() != body.links.len()
+                || body.links.len() > MAX_LINKS))
+    {
+        return Err(code(ErrorCode::BadRequest));
+    }
 
     let mode = if branch { Mode::Doubt } else { Mode::Main };
     let model = s.gateway.model_for(mode).to_string();
@@ -264,7 +283,24 @@ async fn send(
     .await?;
     let root = root.ok_or(code(ErrorCode::NotFound))?;
 
+    if link {
+        let (found, complete): (i64, i64) = sqlx::query_as(
+            "SELECT count(*), count(*) FILTER (WHERE status = 'complete') FROM nodes \
+             WHERE id = ANY($1) AND canvas_id = $2",
+        )
+        .bind(&body.links)
+        .bind(canvas_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if found as usize != body.links.len() {
+            return Err(code(ErrorCode::NotFound));
+        }
+        if complete != found {
+            return Err(code(ErrorCode::ParentNotComplete));
+        }
+    }
     match body.parent_id {
+        None if link => {}
         None if root.is_some() => return Err(code(ErrorCode::Conflict)),
         None => {}
         Some(p) => {
@@ -334,6 +370,19 @@ async fn send(
             .execute(&mut *tx)
             .await?;
         }
+    } else if link {
+        for source in &body.links {
+            sqlx::query(
+                "INSERT INTO edges (id, canvas_id, source_id, target_id, type) VALUES ($1, $2, $3, $4, 'link')",
+            )
+            .bind(Uuid::now_v7())
+            .bind(canvas_id)
+            .bind(source)
+            .bind(body.user_node_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(conflict_or)?;
+        }
     } else {
         let title: String = content.chars().take(60).collect();
         sqlx::query(
@@ -381,7 +430,9 @@ async fn send(
     let first: Result<Event, Infallible> =
         Ok(Event::default().event("created").data(created.to_string()));
     let rest = stream::events(&s.registry, body.ai_node_id, user.id)?;
-    Ok(stream::sse(futures_util::stream::once(async { first }).chain(rest)).into_response())
+    Ok(stream::sse(
+        futures_util::stream::once(async { first }).chain(rest),
+    ))
 }
 
 fn anchor_kind(a: &Anchor) -> &'static str {
@@ -413,7 +464,7 @@ async fn reattach(
 ) -> Result<Response, ApiError> {
     let (status, content) = owned_node(&s, user.id, id).await?;
     if let Ok(ev) = stream::events(&s.registry, id, user.id) {
-        return Ok(stream::sse(ev).into_response());
+        return Ok(stream::sse(ev));
     }
     let terminal = if status == "complete" {
         "done"
@@ -424,7 +475,7 @@ async fn reattach(
         stream::attach::ev("snapshot", &content),
         stream::attach::ev(terminal, ""),
     ];
-    Ok(stream::sse(futures_util::stream::iter(evs)).into_response())
+    Ok(stream::sse(futures_util::stream::iter(evs)))
 }
 
 async fn retry(
@@ -472,7 +523,7 @@ async fn retry(
             reservation,
         },
     );
-    Ok(stream::attach(&s.registry, id, user.id)?.into_response())
+    Ok(stream::sse(stream::events(&s.registry, id, user.id)?))
 }
 
 /// Owned branch edge: `(canvas_id, target_id)`, else 404.

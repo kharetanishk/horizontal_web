@@ -33,6 +33,12 @@ async fn main() {
     .await;
     h.run("other_users_canvas_is_404", true, other_users_canvas_is_404)
         .await;
+    h.run(
+        "linked_question_gets_linked_context",
+        true,
+        linked_question_gets_linked_context,
+    )
+    .await;
     h.finish().await;
 }
 
@@ -270,4 +276,78 @@ async fn other_users_canvas_is_404(pool: PgPool, _: PgConnectOptions) {
     );
     let (_, list) = call(&c, "GET", "/api/canvases", &a, None).await;
     assert_eq!(list, "[]");
+}
+
+async fn send_msg(c: &Ctx, cookie: &str, canvas: &str, body: Value) -> (u16, String) {
+    let r = call(
+        c,
+        "POST",
+        &format!("/api/canvases/{canvas}/messages"),
+        cookie,
+        Some(body),
+    )
+    .await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    r
+}
+
+async fn linked_question_gets_linked_context(pool: PgPool, _: PgConnectOptions) {
+    let c = ctx(pool);
+    let cookie = login(&c, "a@example.com").await;
+    let canvas = new_canvas(&c, &cookie).await;
+    c.fake.push(Script::text(&["Docker packages apps."]));
+    let (q1, a1) = (v7(), v7());
+    send_msg(&c, &cookie, &canvas, json!({ "user_node_id": q1, "ai_node_id": a1, "parent_id": null, "edge": "reply", "content": "What is Docker?" })).await;
+    c.fake
+        .push(Script::text(&["Kubernetes schedules containers."]));
+    let (q2, a2) = (v7(), v7());
+    send_msg(&c, &cookie, &canvas, json!({ "user_node_id": q2, "ai_node_id": a2, "parent_id": a1, "edge": "reply", "content": "What is Kubernetes?" })).await;
+
+    // Link the two answers into a new question.
+    let (lq, la) = (v7(), v7());
+    let (st, sse) = send_msg(&c, &cookie, &canvas, json!({ "user_node_id": lq, "ai_node_id": la, "parent_id": null, "edge": "link", "links": [a1, a2], "content": "How do they work together?" })).await;
+    assert_eq!(st, 200, "{sse}");
+    assert_eq!(sse.matches("\"type\":\"link\"").count(), 2, "{sse}");
+    let call = c.fake.calls().last().unwrap().clone();
+    assert_eq!(
+        call.messages.len(),
+        2,
+        "system + one linked user turn: {:?}",
+        call.messages
+    );
+    let user = &call.messages[1].content;
+    let (i1, i2) = (
+        user.find("Docker packages apps.").unwrap(),
+        user.find("Kubernetes schedules containers.").unwrap(),
+    );
+    assert!(i1 < i2, "link order kept");
+    assert!(user.contains("Q: What is Docker?") && user.contains("How do they work together?"));
+
+    // A reply under the linked answer keeps the linked context, and the main thread is untouched.
+    let (st, _) = send_msg(&c, &cookie, &canvas, json!({ "user_node_id": v7(), "ai_node_id": v7(), "parent_id": la, "edge": "reply", "content": "More?" })).await;
+    assert_eq!(st, 200);
+    let call = c.fake.calls().last().unwrap().clone();
+    assert!(call.messages[1].content.contains("<linked>"));
+    let (_, body) = call_get(&c, &cookie, &canvas).await;
+    assert_eq!(body["canvas"]["root_node_id"], json!(q1));
+
+    // Validation: no links, duplicate links, a parent, unknown or foreign node.
+    for bad in [
+        json!({ "edge": "link", "links": [], "content": "x" }),
+        json!({ "edge": "link", "links": [a1, a1], "content": "x" }),
+        json!({ "edge": "link", "links": [a1], "parent_id": a2, "content": "x" }),
+        json!({ "edge": "link", "links": [a1], "content": "" }),
+    ] {
+        let mut b = bad.clone();
+        b["user_node_id"] = json!(v7());
+        b["ai_node_id"] = json!(v7());
+        assert_eq!(send_msg(&c, &cookie, &canvas, b).await.0, 400, "{bad}");
+    }
+    let (st, _) = send_msg(&c, &cookie, &canvas, json!({ "user_node_id": v7(), "ai_node_id": v7(), "edge": "link", "links": [Uuid::now_v7()], "content": "x" })).await;
+    assert_eq!(st, 404);
+}
+
+async fn call_get(c: &Ctx, cookie: &str, canvas: &str) -> (u16, Value) {
+    let (st, body) = call(c, "GET", &format!("/api/canvases/{canvas}"), cookie, None).await;
+    (st, serde_json::from_str(&body).unwrap())
 }
