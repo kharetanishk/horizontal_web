@@ -1,11 +1,12 @@
 import { create } from "zustand";
-import type { Anchor, Canvas, DoubtType, Edge, EdgeType, Node } from "@nodemind/schemas";
+import type { Anchor, Canvas, DoubtType, Node } from "@nodemind/schemas";
+import type { Edge, EdgeType } from "./types";
 import { api, ApiError, describeError, type CanvasDetail, type StreamEvent } from "./api";
 import { buildGraph, mainLeaf } from "./graph";
 import { toast } from "./toast";
 import { uuidv7 } from "./uuid";
 
-export type SendInput = { parentId: string | null; edge: EdgeType; anchor?: Anchor; doubtType?: DoubtType; content: string };
+export type SendInput = { parentId: string | null; edge: EdgeType; anchor?: Anchor; doubtType?: DoubtType; links?: string[]; content: string };
 /** Open selection toolbar: `text` null means "ask about the whole answer". */
 export type Ask = { nodeId: string; text: string | null; expected: number; x: number; top: number; bottom: number };
 
@@ -23,7 +24,16 @@ type State = {
   sending: boolean;
   ask: Ask | null;
   mergeEdgeId: string | null;
+  /** Client-only "Linked question" cards being wired up, by draft id. */
+  drafts: Record<string, Draft>;
+  /** Draft that Link buttons / modifier-clicks add to. */
+  activeDraft: string | null;
+  /** One-time "drag to link" coach mark already dismissed. */
+  coachSeen: boolean;
 };
+
+export type Draft = { id: string; x: number; y: number; links: string[]; text: string; shakeAt: number };
+export type XY = { x: number; y: number };
 
 type Actions = {
   load(id: string): Promise<void>;
@@ -36,6 +46,17 @@ type Actions = {
   setHeight(id: string, h: number): void;
   setAsk(a: Ask | null): void;
   setMerge(edgeId: string | null): void;
+  createDraft(at: XY, links: string[]): void;
+  addLink(draftId: string, nodeId: string): void;
+  removeLink(draftId: string, nodeId: string): void;
+  moveDraft(id: string, at: XY): void;
+  setDraftText(id: string, text: string): void;
+  removeDraft(id: string): void;
+  setActiveDraft(id: string): void;
+  /** Link button / modifier-click: add to (or remove from) the active draft, creating one at `at`. */
+  toggleLink(id: string, at: XY): void;
+  sendDraft(id: string): Promise<void>;
+  dismissCoach(): void;
   putEdge(e: Edge): void;
   setCollapsed(edgeId: string, collapsed: boolean): Promise<void>;
   rename(title: string): Promise<void>;
@@ -43,13 +64,23 @@ type Actions = {
 
 const initial: State = {
   canvasId: null, status: "idle", canvas: null, nodes: {}, edges: {}, live: {}, heights: {},
-  selectedId: null, focusId: null, sending: false, ask: null, mergeEdgeId: null,
+  selectedId: null, focusId: null, sending: false, ask: null, mergeEdgeId: null, drafts: {}, activeDraft: null, coachSeen: true,
 };
 
 const streams = new Set<AbortController>();
+const MAX_LINKS = 10;
+const COACH_KEY = "nodemind.coach.link";
 const byId = <T extends { id: string }>(xs: T[]) => Object.fromEntries(xs.map((x) => [x.id, x]));
 
 export const useCanvas = create<State & Actions>()((set, get) => {
+  const patchDraft = (id: string, patch: Partial<Draft>) =>
+    set((s) => (s.drafts[id] ? { drafts: { ...s.drafts, [id]: { ...s.drafts[id], ...patch } } } : {}));
+  const linkable = (id: string) => {
+    if (get().nodes[id]?.status === "complete") return true;
+    toast("Only finished messages can be linked.", "info");
+    return false;
+  };
+
   const apply = (d: CanvasDetail) =>
     set((s) => {
       const nodes = byId(d.nodes);
@@ -110,7 +141,11 @@ export const useCanvas = create<State & Actions>()((set, get) => {
         if (get().canvasId !== id) return;
         apply(d);
         const leaf = mainLeaf(buildGraph(get().nodes, get().edges));
-        set({ status: "ready", selectedId: leaf, focusId: leaf });
+        let coachSeen = true;
+        try {
+          coachSeen = !!localStorage.getItem(COACH_KEY);
+        } catch {}
+        set({ status: "ready", selectedId: leaf, focusId: leaf, coachSeen });
         for (const n of d.nodes) if (n.type === "ai_message" && n.status === "streaming") {
           void run(n.id, (on, signal) => api.attach(n.id, on, signal));
         }
@@ -148,6 +183,7 @@ export const useCanvas = create<State & Actions>()((set, get) => {
         edge: input.edge,
         ...(input.anchor ? { anchor: input.anchor } : {}),
         ...(input.doubtType ? { doubt_type: input.doubtType } : {}),
+        ...(input.links ? { links: input.links } : {}),
         content: input.content,
       };
       return new Promise<boolean>((resolve) => {
@@ -181,6 +217,55 @@ export const useCanvas = create<State & Actions>()((set, get) => {
     },
     setAsk: (ask) => set({ ask }),
     setMerge: (mergeEdgeId) => set({ mergeEdgeId, ask: null }),
+    createDraft(at, links) {
+      const ok = links.filter((l, i) => links.indexOf(l) === i && linkable(l));
+      if (!ok.length) return;
+      const id = `draft-${uuidv7()}`;
+      set((s) => ({ drafts: { ...s.drafts, [id]: { id, ...at, links: ok.slice(0, MAX_LINKS), text: "", shakeAt: 0 } }, activeDraft: id, ask: null }));
+    },
+    addLink(draftId, nodeId) {
+      const d = get().drafts[draftId];
+      if (!d || d.links.includes(nodeId)) return;
+      if (!linkable(nodeId) || d.links.length >= MAX_LINKS) {
+        if (d.links.length >= MAX_LINKS) toast(`A linked question can use up to ${MAX_LINKS} messages.`, "info");
+        return patchDraft(draftId, { shakeAt: Date.now() });
+      }
+      patchDraft(draftId, { links: [...d.links, nodeId] });
+      set({ activeDraft: draftId });
+    },
+    removeLink(draftId, nodeId) {
+      const d = get().drafts[draftId];
+      if (d) patchDraft(draftId, { links: d.links.filter((l) => l !== nodeId) });
+    },
+    moveDraft: (id, at) => patchDraft(id, at),
+    setDraftText: (id, text) => patchDraft(id, { text }),
+    removeDraft: (id) =>
+      set((s) => {
+        const drafts = { ...s.drafts };
+        delete drafts[id];
+        return { drafts, activeDraft: s.activeDraft === id ? (Object.keys(drafts).at(-1) ?? null) : s.activeDraft };
+      }),
+    setActiveDraft: (id) => set({ activeDraft: id }),
+    toggleLink(id, at) {
+      const s = get();
+      const d = s.activeDraft ? s.drafts[s.activeDraft] : null;
+      if (d?.links.includes(id)) s.removeLink(d.id, id);
+      else if (d) s.addLink(d.id, id);
+      else s.createDraft(at, [id]);
+    },
+    async sendDraft(id) {
+      const d = get().drafts[id];
+      const content = d?.text.trim();
+      if (!d || !content || !d.links.length) return;
+      const ok = await get().send({ parentId: null, edge: "link", links: d.links, content: content.slice(0, 8000) });
+      if (ok) get().removeDraft(id);
+    },
+    dismissCoach() {
+      try {
+        localStorage.setItem(COACH_KEY, "1");
+      } catch {}
+      set({ coachSeen: true });
+    },
     putEdge: (e) => set((s) => ({ edges: { ...s.edges, [e.id]: e } })),
 
     async setCollapsed(edgeId, collapsed) {
