@@ -24,7 +24,7 @@ impl Drop for Slot {
     }
 }
 
-fn ev(name: &str, text: &str) -> Result<Event, Infallible> {
+pub fn ev(name: &str, text: &str) -> Result<Event, Infallible> {
     Ok(Event::default()
         .event(name)
         .data(serde_json::json!({ "text": text }).to_string()))
@@ -37,6 +37,23 @@ pub fn attach(
     node_id: Uuid,
     user_id: Uuid,
 ) -> Result<Sse<impl Stream<Item = Result<Event, Infallible>> + use<>>, ApiError> {
+    let s = events(registry, node_id, user_id)?;
+    Ok(Sse::new(s).keep_alive(KeepAlive::new().interval(Duration::from_secs(15)).text("")))
+}
+
+/// Wraps an event stream with the 15 s keepalive comment.
+pub fn sse<S: Stream<Item = Result<Event, Infallible>> + Send + 'static>(
+    s: S,
+) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
+    Sse::new(s).keep_alive(KeepAlive::new().interval(Duration::from_secs(15)).text(""))
+}
+
+/// The events of [`attach`], for callers that send their own events first.
+pub fn events(
+    registry: &Arc<Registry>,
+    node_id: Uuid,
+    user_id: Uuid,
+) -> Result<impl Stream<Item = Result<Event, Infallible>> + use<>, ApiError> {
     let stream = registry
         .get(node_id)
         .filter(|s| s.user_id == user_id)
@@ -79,5 +96,5 @@ pub fn attach(
             }
         }
     };
-    Ok(Sse::new(body).keep_alive(KeepAlive::new().interval(Duration::from_secs(15)).text("")))
+    Ok(body)
 }
