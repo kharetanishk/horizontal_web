@@ -24,13 +24,15 @@ export function Composer({ hero = false }: { hero?: boolean }) {
     const start = selectedId && nodes[selectedId] && !hidden.has(selectedId) ? selectedId : mainLeaf(g);
     const leafId = start ? threadLeaf(g, start) : null;
     const leaf = leafId ? nodes[leafId] : null;
-    const chars = leafId ? pathTo(g, leafId).reduce((sum, id) => sum + displayContent(nodes[id], live).length, 0) : 0;
+    const path = leafId ? pathTo(g, leafId) : [];
+    const linked = path.length ? (g.links.get(path[0]) ?? []).map((e) => e.source_id) : [];
+    const chars = [...linked, ...path].reduce((sum, id) => sum + (nodes[id] ? displayContent(nodes[id], live).length : 0), 0);
     const branch = leafId ? enclosingBranch(g, leafId) : null;
     const blocked = !leaf ? null
       : leaf.type === "user_message" || leaf.status === "streaming" ? "Waiting for the answer to finish…"
       : leaf.status === "error" ? "The last answer failed. Retry it above to continue this thread."
       : null;
-    return { leafId, chars, branch, blocked };
+    return { leafId, chars, branch, blocked, linked: linked.length > 0 };
   }, [nodes, edges, live, selectedId]);
 
   const content = text.trim();
@@ -51,10 +53,10 @@ export function Composer({ hero = false }: { hero?: boolean }) {
     >
       {!hero && (
         <div className="composer-meta">
-          <span className={t.branch ? "target target-branch" : "target"}
+          <span className={t.branch ? "target target-branch" : t.linked ? "target target-link" : "target"}
             style={t.branch ? ({ "--dt": `var(--dt-${t.branch.doubt_type ?? "free"})` } as React.CSSProperties) : undefined}>
             <span className="target-dot" aria-hidden="true" />
-            {t.branch ? `Branch · ${doubtChip(t.branch.doubt_type)}` : "Main thread"}
+            {t.branch ? `Branch · ${doubtChip(t.branch.doubt_type)}` : t.linked ? "Linked thread" : "Main thread"}
           </span>
           <span className="spacer" />
           <span className="tokens" title="Approximate context for this path (characters ÷ 4)">≈ {fmt.format(tokens)} tokens</span>
