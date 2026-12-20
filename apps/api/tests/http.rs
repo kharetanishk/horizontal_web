@@ -70,10 +70,22 @@ async fn main() {
 
 fn state(pool: PgPool) -> AppState {
     AppState {
-        pool,
+        pool: pool.clone(),
         config: Arc::new(Config {
             app_origin: ORIGIN.into(),
         }),
+        liveness: nodemind_api::stream::Liveness::fixed(true),
+        drain: Default::default(),
+        registry: nodemind_api::stream::Registry::new(),
+        gateway: Arc::new(
+            nodemind_api::llm::Gateway::fake(nodemind_api::llm::Models {
+                main: "m".into(),
+                doubt: "m".into(),
+                summary: "m".into(),
+            })
+            .0,
+        ),
+        meter: nodemind_api::metering::Meter::new(pool.clone(), 2_000_000, 1.0).unwrap(),
     }
 }
 

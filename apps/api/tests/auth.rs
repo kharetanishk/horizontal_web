@@ -56,12 +56,22 @@ async fn main() {
 
 fn state(pool: PgPool) -> AppState {
     AppState {
-        pool,
+        pool: pool.clone(),
         config: Arc::new(Config {
             app_origin: ORIGIN.into(),
         }),
         liveness: nodemind_api::stream::Liveness::fixed(true),
         drain: Default::default(),
+        registry: nodemind_api::stream::Registry::new(),
+        gateway: Arc::new(
+            nodemind_api::llm::Gateway::fake(nodemind_api::llm::Models {
+                main: "m".into(),
+                doubt: "m".into(),
+                summary: "m".into(),
+            })
+            .0,
+        ),
+        meter: nodemind_api::metering::Meter::new(pool.clone(), 2_000_000, 1.0).unwrap(),
     }
 }
 
@@ -77,7 +87,7 @@ fn app(pool: PgPool) -> Router {
         Ok(user.id.to_string())
     }
     http::app_with(
-        Router::new().route("/api/canvases", get(canvases)),
+        Router::new().route("/api/test/whoami", get(canvases)),
         state(pool),
     )
 }
@@ -176,7 +186,7 @@ async fn invite_sets_password_once_and_signs_in(pool: PgPool, _: PgConnectOption
         serde_json::from_str::<Value>(&body).unwrap()["email"],
         "Ann@Test.com"
     );
-    let (res, _) = send(&pool, "GET", "/api/canvases", Some(&cookie), json!({})).await;
+    let (res, _) = send(&pool, "GET", "/api/test/whoami", Some(&cookie), json!({})).await;
     assert_eq!(res.status(), 200);
 
     // the argon2id hash is stored, never the password; the cookie token is stored only hashed
@@ -267,9 +277,9 @@ async fn no_signup_endpoint(pool: PgPool, _: PgConnectOptions) {
 async fn unauthenticated_requests_are_401(pool: PgPool, _: PgConnectOptions) {
     for (uri, cookie) in [
         ("/api/me", None),
-        ("/api/canvases", None),
-        ("/api/canvases", Some("__Host-nm_session=garbage")),
-        ("/api/canvases", Some("other=1")),
+        ("/api/test/whoami", None),
+        ("/api/test/whoami", Some("__Host-nm_session=garbage")),
+        ("/api/test/whoami", Some("other=1")),
     ] {
         let (res, body) = send(&pool, "GET", uri, cookie, json!({})).await;
         assert_eq!(res.status(), 401, "{uri} {cookie:?}");
