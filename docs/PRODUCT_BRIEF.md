@@ -22,17 +22,19 @@ See [learning/](learning/) and [DAILY_LOG.md](DAILY_LOG.md).
 <!-- factory:status:start -->
 _Auto-generated from recorded factory state. Do not edit inside this block._
 
-**Stage:** implementation (Implementation) · profile `standard`
+**Stage:** implementation (Implementation) · profile `light`
 
 **Verified & accepted work:**
 - T1 Monorepo skeleton with test commands (`5aad63f8`)
 - T2 Database schema migrations and db module (`dcb97fa8`)
 - T3 Shared domain types with ts-rs and schemars generation (`f0eb7b0e`)
+- T4 HTTP foundation: router, errors, CSRF, headers, logging (`a1b423f2`)
 - T10 Context: anchors, prompts and quick-action templates (`c47fbe32`)
+- T12 LLM gateway and fake provider (`850f7888`)
 - T13 Metering ledger and Reservation guard (`75a11748`)
+- T14 Stream registry and SSE attach (`ab7495b5`)
 
 **Open risks:**
-- task T12 failed: Claude Code run agent_error
 - F-architecture-L3-1 (high): Advisory-lock liveness depends on a direct connection, but DATABASE_URL_DIRECT is optional
 - F-architecture-L3-2 (medium): The 15-minute reservation safety net assumes tasks end by TASK_DEADLINE_SECS, but the final write retries without limit
 - F-architecture-L3-3 (medium): Device-cookie signing key is missing from config
@@ -42,11 +44,12 @@ _Auto-generated from recorded factory state. Do not edit inside this block._
 - F-t2-L3-2 (medium): 10 s pool statement_timeout is not in the architecture
 - F-t4-L3-1 (medium): Connection-level Postgres failures reported as SQLSTATE get 500 `internal` instead of 503 `unavailable`
 - F-t4-L3-2 (medium): Only `Json` has a safe rejection; `Path`/`Query`/`Form` rejections echo input as plain text outside the error shape
+- F-t5-L3-1 (medium): Login holds a DB connection while queued for argon2 slots
 
 **Next:**
-- T4 HTTP foundation: router, errors, CSRF, headers, logging (awaiting_approval)
-- T5 Auth core: invites, sessions, login, logout (pending)
+- T5 Auth core: invites, sessions, login, logout (awaiting_approval)
 - T6 Auth abuse protection and rate limiter (pending)
 - T7 Canvas CRUD, meta endpoint and ownership tests (pending)
 - T8 Account deletion endpoint (pending)
+- T9 Context: tokenizers, ratios and checkpoint fields (pending)
 <!-- factory:status:end -->
