@@ -1,4 +1,5 @@
 pub mod auth;
+pub mod canvas;
 pub mod cli;
 pub mod config;
 pub mod context;
