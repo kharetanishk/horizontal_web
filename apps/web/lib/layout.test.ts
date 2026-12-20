@@ -38,3 +38,17 @@ test("edges to unknown (hidden) nodes are ignored", () => {
   const p = layout([n("a")], [branch("a", "gone")]);
   expect([...p.keys()]).toEqual(["a"]);
 });
+
+test("a linked question opens right of its rightmost source, at the lowest source's y, then flows down", () => {
+  const link = (source: string, target: string): LayoutEdge => ({ source, target, type: "link" });
+  const p = layout(
+    [n("u1"), n("a1"), n("q"), n("qa"), n("u2"), n("a2"), n("L"), n("La")],
+    [reply("u1", "a1"), branch("a1", "q"), reply("q", "qa"), reply("a1", "u2"), reply("u2", "a2"),
+      link("a2", "L"), link("qa", "L"), reply("L", "La")],
+  );
+  // sources: a2 (col 0, y 420) and qa (col 1, y 280) → column 2 at y 420
+  expect(p.get("L")).toEqual({ x: 2 * COL, y: p.get("a2")!.y });
+  expect(p.get("La")).toEqual({ x: 2 * COL, y: p.get("a2")!.y + 100 + ROW_GAP });
+  // the linked node never counts as a parent, so its sources keep their tree positions
+  expect(p.get("a2")).toEqual({ x: 0, y: 3 * (100 + ROW_GAP) });
+});
