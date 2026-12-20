@@ -52,3 +52,7 @@ harness = false
 [[test]]
 name = "auth"
 harness = false
+
+[[test]]
+name = "canvas"
+harness = false
