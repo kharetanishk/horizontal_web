@@ -1,4 +1,5 @@
-import type { Anchor, Canvas, DoubtType, Edge, EdgeType, Node } from "@nodemind/schemas";
+import type { Anchor, Canvas, DoubtType, Node } from "@nodemind/schemas";
+import type { Edge, EdgeType } from "./types";
 import { readSse } from "./sse";
 
 export type User = { id: string; email: string };
@@ -11,6 +12,8 @@ export type MessageBody = {
   edge: EdgeType;
   anchor?: Anchor;
   doubt_type?: DoubtType;
+  /** Only with edge "link": 1–10 complete node ids. */
+  links?: string[];
   content: string;
 };
 export type StreamEvent =

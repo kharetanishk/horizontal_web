@@ -10,3 +10,9 @@ export const DOUBTS: { type: Exclude<DoubtType, "free">; action: string; chip: s
 
 export const doubtChip = (t: DoubtType | null) => (t === "free" || !t ? "Question" : DOUBTS.find((d) => d.type === t)!.chip);
 export const doubtPrompt = (t: DoubtType | null) => DOUBTS.find((d) => d.type === t)?.prompt ?? "";
+
+/** One-line plain-text preview of markdown, at most `n` chars. */
+export function snippet(md: string, n: number): string {
+  const s = md.replace(/```[\s\S]*?```/g, " ").replace(/[*_`#>~|[\]]/g, "").replace(/\s+/g, " ").trim();
+  return s.length > n ? `${s.slice(0, n - 1)}…` : s;
+}
