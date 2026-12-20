@@ -12,7 +12,7 @@
   "dependencies": {
     "@nodemind/schemas": "workspace:*",
     "@xyflow/react": "^13.1.0",
-    "next": "^16.4.2",
+    "next": "^16.5.3",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-markdown": "^10.1.0",
@@ -24,7 +24,7 @@
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "eslint": "^9.39.5",
-    "eslint-config-next": "^16.4.2",
+    "eslint-config-next": "^16.5.3",
     "typescript": "^6.0.3",
     "vitest": "^5.0.5"
   }
