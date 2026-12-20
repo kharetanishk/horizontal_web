@@ -38,18 +38,39 @@ fn doubt(s: &str) -> Option<DoubtType> {
     serde_json::from_value(serde_json::Value::String(s.into())).ok()
 }
 
+/// Per linked node cap; the whole block still counts against the path budget.
+/// ponytail: char cap per node, not token-exact truncation.
+const LINKED_NODE_MAX_CHARS: usize = 6_000;
+
+fn linked_block(links: &[&(Uuid, String, String, Option<String>)]) -> String {
+    let cap = |s: &str| s.chars().take(LINKED_NODE_MAX_CHARS).collect::<String>();
+    let mut out = String::from(
+        "The learner linked these nodes from their canvas as context for the question below.\n<linked>\n",
+    );
+    for (i, (_, kind, content, question)) in links.iter().enumerate() {
+        out += &format!("[{}] ", i + 1);
+        match (kind.as_str(), question) {
+            ("ai_message", Some(q)) => out += &format!("Q: {}\nA: {}\n\n", cap(q), cap(content)),
+            ("ai_message", None) => out += &format!("Answer: {}\n\n", cap(content)),
+            _ => out += &format!("Learner: {}\n\n", cap(content)),
+        }
+    }
+    out + "</linked>"
+}
+
 /// Messages for answering `ai_node_id` (whose own content is excluded).
 pub async fn assemble(pool: &PgPool, ai_node_id: Uuid) -> sqlx::Result<Assembled> {
     let rows: Vec<PathRow> = sqlx::query_as(
         "WITH RECURSIVE path AS ( \
              SELECT n.id, 0 AS depth FROM nodes n WHERE n.id = $1 \
              UNION ALL \
-             SELECT e.source_id, path.depth + 1 FROM path JOIN edges e ON e.target_id = path.id \
+             SELECT e.source_id, path.depth + 1 FROM path \
+             JOIN edges e ON e.target_id = path.id AND e.type <> 'link' \
          ) \
          SELECT n.id, n.type AS node_type, n.content, e.type AS edge_type, e.anchor, e.doubt_type, \
                 p.content AS parent_content \
          FROM path JOIN nodes n ON n.id = path.id \
-         LEFT JOIN edges e ON e.target_id = n.id \
+         LEFT JOIN edges e ON e.target_id = n.id AND e.type <> 'link' \
          LEFT JOIN nodes p ON p.id = e.source_id \
          ORDER BY path.depth DESC",
     )
@@ -60,6 +81,18 @@ pub async fn assemble(pool: &PgPool, ai_node_id: Uuid) -> sqlx::Result<Assembled
     let summaries: Vec<String> = sqlx::query_scalar(
         "SELECT merge_summary FROM edges WHERE source_id = ANY($1) AND type = 'branch' \
          AND merge_summary IS NOT NULL AND NOT (target_id = ANY($1)) ORDER BY merged_at",
+    )
+    .bind(&ids)
+    .fetch_all(pool)
+    .await?;
+
+    // Linked nodes feed the linked question they point at, in link order.
+    let linked: Vec<(Uuid, String, String, Option<String>)> = sqlx::query_as(
+        "SELECT e.target_id, s.type, s.content, q.content \
+         FROM edges e JOIN nodes s ON s.id = e.source_id \
+         LEFT JOIN edges pe ON pe.target_id = s.id AND pe.type = 'reply' AND s.type = 'ai_message' \
+         LEFT JOIN nodes q ON q.id = pe.source_id \
+         WHERE e.type = 'link' AND e.target_id = ANY($1) ORDER BY e.id",
     )
     .bind(&ids)
     .fetch_all(pool)
@@ -101,9 +134,18 @@ pub async fn assemble(pool: &PgPool, ai_node_id: Uuid) -> sqlx::Result<Assembled
             }
             _ => String::new(),
         };
+        let mut content = templates::user_message(d, &block, &r.content);
+        let links: Vec<_> = linked.iter().filter(|l| l.0 == r.id).collect();
+        if !links.is_empty() {
+            content = format!(
+                "{}\n\n<question>\n{}\n</question>",
+                linked_block(&links),
+                r.content
+            );
+        }
         turns.push(Message {
             role: Role::User,
-            content: templates::user_message(d, &block, &r.content),
+            content,
         });
     }
     // Drop oldest turns (keeping the newest) while over budget.
